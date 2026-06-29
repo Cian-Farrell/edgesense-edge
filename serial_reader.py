@@ -1,20 +1,24 @@
 import serial
 import time
 import json
+import csv
 from awscrt import io, mqtt
 from awsiot import mqtt_connection_builder
 
 # Serial config
-SERIAL_PORT = 'COM3'
+SERIAL_PORT = 'COM4'
 BAUD_RATE = 9600
 
 # AWS IoT config
 ENDPOINT = "a3ukfj6l4dra4j-ats.iot.eu-west-1.amazonaws.com"
 CLIENT_ID = "edgesense-raspberry-pi"
 TOPIC = "edgesense/sensor-data"
-CERT_PATH = r"C:\Users\cianf\InternalPlacement\certs\86f52f8b5a613ca70021e08a299db7a2a110aeb70eef4239b4615a4ab88befd6-certificate.pem.crt"
-KEY_PATH = r"C:\Users\cianf\InternalPlacement\certs\86f52f8b5a613ca70021e08a299db7a2a110aeb70eef4239b4615a4ab88befd6-private.pem.key"
-CA_PATH = r"C:\Users\cianf\InternalPlacement\certs\AmazonRootCA1.pem"
+CERT_PATH = r"C:\Users\User\InternalPlacement\certs\86f52f8b5a613ca70021e08a299db7a2a110aeb70eef4239b4615a4ab88befd6-certificate.pem.crt"
+KEY_PATH = r"C:\Users\User\InternalPlacement\certs\86f52f8b5a613ca70021e08a299db7a2a110aeb70eef4239b4615a4ab88befd6-private.pem.key"
+CA_PATH = r"C:\Users\User\InternalPlacement\certs\AmazonRootCA1.pem"
+
+# Baseline CSV logging config (ED-7)
+CSV_PATH = "baseline_data.csv"
 
 def connect_mqtt():
     event_loop_group = io.EventLoopGroup(1)
@@ -42,15 +46,26 @@ def read_serial(mqtt_connection):
     ser = serial.Serial(SERIAL_PORT, BAUD_RATE, timeout=1)
     print(f"Reading from Arduino on {SERIAL_PORT}")
 
+    # Open CSV once, outside the loop. 'a' = append, so re-running the
+    # script doesn't wipe out readings already collected.
+    csv_file = open(CSV_PATH, 'a', newline='')
+    csv_writer = csv.writer(csv_file)
+
+    # Write header only if the file is brand new/empty
+    if csv_file.tell() == 0:
+        csv_writer.writerow(['timeStamp', 'temp', 'humidity'])
+        csv_file.flush()
+
     while True:
         if ser.in_waiting > 0:
             line = ser.readline().decode('utf-8').strip()
             temp, humidity = line.split(',')
+            timestamp = time.time()
 
             payload = json.dumps({
-                "temperature": float(temp),
+                "temp": float(temp),
                 "humidity": float(humidity),
-                "timestamp": time.time()
+                "timeStamp": timestamp
             })
 
             mqtt_connection.publish(
@@ -59,6 +74,10 @@ def read_serial(mqtt_connection):
                 qos=mqtt.QoS.AT_LEAST_ONCE
             )
             print(f"Published: {payload}")
+
+            # Log the same reading to CSV for baseline model training (ED-7/ED-2)
+            csv_writer.writerow([timestamp, temp, humidity])
+            csv_file.flush()
 
         time.sleep(0.1)
 
